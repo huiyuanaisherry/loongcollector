@@ -52,11 +52,16 @@ type FlusherUlasNormalizationKafka struct {
 	droppedRecords atomic.Uint64
 }
 
+type normalizationEvent struct {
+	Message     string `json:"message"`
+	HostIP      string `json:"hostIp"`
+	HostName    string `json:"hostName"`
+	LogFilePath string `json:"logFilePath"`
+	Timestamp   string `json:"@timestamp"`
+}
+
 type normalizationRecord struct {
-	Content        string `json:"content"`
-	HostIP         string `json:"hostIp"`
-	HostName       string `json:"hostName"`
-	LogFilePath    string `json:"logFilePath"`
+	Event          string `json:"event"`
 	DatasourceID   string `json:"datasourceId"`
 	DatasourceName string `json:"datasourceName"`
 	TemplateID     string `json:"templateId"`
@@ -234,20 +239,28 @@ func (f *FlusherUlasNormalizationKafka) formatPipelineEvent(event models.Pipelin
 }
 
 func (f *FlusherUlasNormalizationKafka) formatRecord(contents, tags map[string]string, timestamp time.Time) ([]byte, error) {
+	event := normalizationEvent{
+		Message:     contents[models.ContentKey],
+		HostIP:      tags["host.ip"],
+		HostName:    tags["host.name"],
+		LogFilePath: tags["log.file.path"],
+		Timestamp:   timestamp.UTC().Format(time.RFC3339Nano),
+	}
 	record := normalizationRecord{
-		Content:        contents[models.ContentKey],
-		HostIP:         tags["host.ip"],
-		HostName:       tags["host.name"],
-		LogFilePath:    tags["log.file.path"],
 		DatasourceID:   contents["datasourceId"],
 		DatasourceName: contents["datasourceName"],
 		TemplateID:     contents["templateId"],
+		PollTime:       timestamp.In(f.location).Format(f.TimeFormat),
 	}
-	missing := missingRequiredFields(record)
-	record.PollTime = timestamp.In(f.location).Format(f.TimeFormat)
-	if len(missing) > 0 {
+	if missing := missingRequiredFields(record, event); len(missing) > 0 {
 		return nil, fmt.Errorf("missing required ULAS fields: %s", strings.Join(missing, ","))
 	}
+
+	payload, err := json.Marshal(event)
+	if err != nil {
+		return nil, fmt.Errorf("marshal ULAS normalization event: %w", err)
+	}
+	record.Event = string(payload)
 
 	var output bytes.Buffer
 	encoder := json.NewEncoder(&output)
@@ -258,15 +271,15 @@ func (f *FlusherUlasNormalizationKafka) formatRecord(contents, tags map[string]s
 	return bytes.TrimSuffix(output.Bytes(), []byte{'\n'}), nil
 }
 
-func missingRequiredFields(record normalizationRecord) []string {
+func missingRequiredFields(record normalizationRecord, event normalizationEvent) []string {
 	fields := []struct {
 		name  string
 		value string
 	}{
-		{"content", record.Content},
-		{"hostIp", record.HostIP},
-		{"hostName", record.HostName},
-		{"logFilePath", record.LogFilePath},
+		{"content", event.Message},
+		{"hostIp", event.HostIP},
+		{"hostName", event.HostName},
+		{"logFilePath", event.LogFilePath},
 		{"datasourceId", record.DatasourceID},
 		{"datasourceName", record.DatasourceName},
 		{"templateId", record.TemplateID},

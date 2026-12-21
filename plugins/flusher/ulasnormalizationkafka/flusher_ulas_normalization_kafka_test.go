@@ -16,6 +16,7 @@ package ulasnormalizationkafka
 
 import (
 	"encoding/json"
+	"regexp"
 	"testing"
 	"time"
 
@@ -30,7 +31,8 @@ func TestExportFormattingProducesStrictUlasNormalizationRecord(t *testing.T) {
 	require.NoError(t, flusher.initTimeLocation())
 
 	timestamp := time.Date(2026, 9, 23, 13, 4, 44, 0, time.UTC).UnixNano()
-	log := models.NewSimpleLog([]byte("================  Request Start  ================="),
+	const message = "10.81.135.44,192.168.1.10 SSH 登录成功"
+	log := models.NewSimpleLog([]byte(message),
 		models.NewTagsWithMap(map[string]string{"host.ip": "10.81.135.33"}), uint64(timestamp))
 	log.GetIndices().Add("datasourceId", "2096852199859093506")
 	log.GetIndices().Add("datasourceName", "数据源c1fa6871-8e64-43db-b7de-e303601a25db")
@@ -50,16 +52,24 @@ func TestExportFormattingProducesStrictUlasNormalizationRecord(t *testing.T) {
 	var actual map[string]string
 	require.NoError(t, json.Unmarshal(normalized.Events[0].(models.ByteArray), &actual))
 	require.Equal(t, map[string]string{
-		"content":        "================  Request Start  =================",
-		"hostIp":         "10.81.135.33",
-		"hostName":       "ulas-master",
-		"logFilePath":    "/data/docker/csf/startup/log/csf-rules/csf-rules-info.log",
+		"event":          actual["event"],
 		"datasourceId":   "2096852199859093506",
 		"datasourceName": "数据源c1fa6871-8e64-43db-b7de-e303601a25db",
 		"templateId":     "2054459655839100930",
 		"pollTime":       "2026-09-23 21:04:44",
 	}, actual)
-	require.Len(t, actual, 8)
+	var event map[string]string
+	require.NoError(t, json.Unmarshal([]byte(actual["event"]), &event))
+	require.Equal(t, map[string]string{
+		"message":     message,
+		"hostIp":      "10.81.135.33",
+		"hostName":    "ulas-master",
+		"logFilePath": "/data/docker/csf/startup/log/csf-rules/csf-rules-info.log",
+		"@timestamp":  "2026-09-23T13:04:44Z",
+	}, event)
+
+	pattern := regexp.MustCompile(`^([0-9]+\.[0-9]+\.[0-9]+\.[0-9]+),([0-9]+\.[0-9]+\.[0-9]+\.[0-9]+) (.*)$`)
+	require.Equal(t, []string{message, "10.81.135.44", "192.168.1.10", "SSH 登录成功"}, pattern.FindStringSubmatch(event["message"]))
 }
 
 func TestExportFormattingDropsRecordMissingRequiredMetadata(t *testing.T) {
@@ -92,7 +102,7 @@ func TestFormatLegacyLogGroupProducesTheSameUlasContract(t *testing.T) {
 		Logs: []*protocol.Log{{
 			Time: uint32(time.Date(2026, 9, 23, 13, 4, 44, 0, time.UTC).Unix()),
 			Contents: []*protocol.Log_Content{
-				{Key: "content", Value: "legacy message"},
+				{Key: "content", Value: "带引号 \"日志\"\n下一行"},
 				{Key: "datasourceId", Value: "2096852199859093506"},
 				{Key: "datasourceName", Value: "数据源"},
 				{Key: "templateId", Value: "2054459655839100930"},
@@ -105,11 +115,18 @@ func TestFormatLegacyLogGroupProducesTheSameUlasContract(t *testing.T) {
 	require.Len(t, group.Events, 1)
 	var actual map[string]string
 	require.NoError(t, json.Unmarshal(group.Events[0].(models.ByteArray), &actual))
-	require.Equal(t, "10.81.135.33", actual["hostIp"])
-	require.Equal(t, "ulas-master", actual["hostName"])
-	require.Equal(t, "/data/csf-rules-info.log", actual["logFilePath"])
 	require.Equal(t, "2026-09-23 21:04:44", actual["pollTime"])
-	require.Len(t, actual, 8)
+	require.Len(t, actual, 5)
+
+	var event normalizationEvent
+	require.NoError(t, json.Unmarshal([]byte(actual["event"]), &event))
+	require.Equal(t, normalizationEvent{
+		Message:     "带引号 \"日志\"\n下一行",
+		HostIP:      "10.81.135.33",
+		HostName:    "ulas-master",
+		LogFilePath: "/data/csf-rules-info.log",
+		Timestamp:   "2026-09-23T13:04:44Z",
+	}, event)
 }
 
 func TestRegistersUlasNormalizationKafkaFlusher(t *testing.T) {

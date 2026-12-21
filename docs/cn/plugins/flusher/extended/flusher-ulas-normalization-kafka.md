@@ -24,14 +24,11 @@ flushers:
 
 ## 输出格式
 
-每条日志只输出以下八个字段，ID 始终为字符串：
+每条 Kafka 消息包含以下五个顶层字段，ID 使用字符串。
 
 ```json
 {
-  "content": "================  Request Start  ================",
-  "hostIp": "10.81.135.33",
-  "hostName": "ulas-master",
-  "logFilePath": "/data/docker/csf/startup/log/csf-rules/csf-rules-info.log",
+  "event": "{\"message\":\"10.81.135.44,192.168.1.10 SSH 登录成功\",\"hostIp\":\"10.81.135.33\",\"hostName\":\"ulas-master\",\"logFilePath\":\"/data/app.log\",\"@timestamp\":\"2026-09-23T05:04:44Z\"}",
   "datasourceId": "2096852199859093506",
   "datasourceName": "数据源c1fa6871-8e64-43db-b7de-e303601a25db",
   "templateId": "2054459655839100930",
@@ -39,8 +36,8 @@ flushers:
 }
 ```
 
-- `content`：日志正文。
-- `hostIp`、`hostName`、`logFilePath`：来自 `host.ip`、`host.name`、`log.file.path` 标签。
+- `event` 是 JSON 字符串。Flink 从其中的 `message` 读取日志正文。
+- `event` 内的 `hostIp`、`hostName`、`logFilePath` 来自 `host.ip`、`host.name`、`log.file.path` 标签，`@timestamp` 是 UTC 的 RFC 3339 事件时间。
 - `datasourceId`、`datasourceName`、`templateId`：来自日志 contents；ULAS 平台通过 `processor_add_fields` 注入，不能由页面传入。
 - `pollTime`：事件本身的时间按配置格式化，绝不使用发送时的当前时间。
 
